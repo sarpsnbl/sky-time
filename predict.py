@@ -12,6 +12,8 @@ Usage:
 """
 import os
 import argparse
+from typing import Optional
+import numpy as np
 import torch
 import torchvision.transforms as transforms
 from PIL import Image
@@ -22,9 +24,11 @@ from TimeOfDayDataLoader import (
     TimeOfDayLabel,
     ImageFeatureExtractor,
     decode_time_tensor,
+    decode_mixture_tensor,
     minutes_to_hhmm,
     tta_predict,
     compute_astronomy,
+    get_metadata_dim,
     MINUTES_PER_DAY,
 )
 from Main import TimeOfDayModel, load_checkpoint
@@ -44,6 +48,7 @@ def predict_single_image(
     device: torch.device,
     extractor: ImageFeatureExtractor,
     transform: transforms.Compose,
+    pca_model: Optional[object] = None,
     use_tta: bool = True,
     n_passes: int = 2,
 ):
@@ -55,15 +60,15 @@ def predict_single_image(
     exif = extract_exif_data(image_path)
     if exif is None:
         print(f"Warning: Could not read EXIF data for {image_path}. Using fallback values.")
-        # Minimal fallback
-        exif = extract_exif_data._dummy() if hasattr(extract_exif_data, "_dummy") else None
 
     # Load and transform image
     img = Image.open(image_path).convert("RGB")
     img_tensor = transform(img).unsqueeze(0).to(device)
 
-    # Extract 80 handcrafted atmospheric and photometric features
+    # Extract handcrafted atmospheric and photometric features
     heuristics = extractor.extract(img)
+    if pca_model is not None and heuristics is not None:
+        heuristics = pca_model.transform(heuristics.reshape(1, -1))[0]
 
     # Compute astronomical parameters
     day_of_year = 172
@@ -77,7 +82,7 @@ def predict_single_image(
     tz  = exif.tz_offset if exif else 3.0
     solar_dec, eot, day_len, solar_noon, max_elev = compute_astronomy(month, day_of_year, lat, lon, tz)
 
-    # Create label container to assemble 108-dim tensor
+    # Create label container to assemble metadata tensor
     label = TimeOfDayLabel(
         time_min=exif.time_min if exif else 720.0,
         month=exif.month if exif else 6,
@@ -106,7 +111,16 @@ def predict_single_image(
         else:
             preds = model(img_tensor, meta_tensor)
 
-        pred_min = decode_time_tensor(preds.cpu()).item()
+        if preds.shape[-1] > 2:
+            primary_min, m1_min, m2_min, probs = decode_mixture_tensor(preds.cpu())
+            pred_min = primary_min.item()
+            m1 = m1_min.item()
+            m2 = m2_min.item()
+            p1 = probs[0, 0].item()
+            p2 = probs[0, 1].item()
+        else:
+            pred_min = decode_time_tensor(preds.cpu()).item()
+            m1, m2, p1, p2 = pred_min, pred_min, 1.0, 0.0
 
     print(f"\n=======================================================")
     print(f"Image: {os.path.basename(image_path)}")
@@ -115,10 +129,17 @@ def predict_single_image(
         diff = abs(pred_min - exif.time_min)
         circ_err = min(diff, MINUTES_PER_DAY - diff)
         print(f"  Ground-Truth EXIF Time:   {minutes_to_hhmm(exif.time_min)} ({exif.time_min:.1f} min)")
-        print(f"  Predicted Time of Day:    {minutes_to_hhmm(pred_min)} ({pred_min:.1f} min)")
+        print(f"  Primary Predicted Time:   {minutes_to_hhmm(pred_min)} ({pred_min:.1f} min)")
         print(f"  Absolute Angular Error:   {circ_err:.1f} minutes")
     else:
-        print(f"  Predicted Time of Day:    {minutes_to_hhmm(pred_min)} ({pred_min:.1f} min)")
+        print(f"  Primary Predicted Time:   {minutes_to_hhmm(pred_min)} ({pred_min:.1f} min)")
+
+    if preds.shape[-1] > 2:
+        print(f"  Bimodal Hypotheses:")
+        print(f"    Mode 1: {minutes_to_hhmm(m1)} ({m1:.1f}m)  |  Prior prob: {p1*100:.1f}%")
+        print(f"    Mode 2: {minutes_to_hhmm(m2)} ({m2:.1f}m)  |  Prior prob: {p2*100:.1f}%")
+        if abs(p1 - p2) < 0.20:
+            print(f"    * Warning: High AM/PM ambiguity (confidence margin < 20%)")
 
     print(f"-------------------------------------------------------")
     print(f"  [Astronomical Invariants]")
@@ -145,33 +166,51 @@ def main():
     parser.add_argument("--no_tta", action="store_true", help="Disable test-time augmentation.")
     args = parser.parse_args()
 
+    cfg.load_params_from_json()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Inference device: {device}")
 
-    # Build model with FiLM and 108-dim metadata
+    # Build model matching training configuration
+    metadata_dim = get_metadata_dim()
     model = TimeOfDayModel(
         pretrained=False,
         hidden_dim=cfg.HIDDEN_DIM,
-        metadata_dim=108,
+        metadata_dim=metadata_dim,
         use_film=cfg.USE_FILM,
+        use_mixture_head=cfg.USE_MIXTURE_HEAD,
+        num_modes=cfg.NUM_MIXTURE_MODES,
     ).to(device)
 
-    if args.checkpoint and os.path.exists(args.checkpoint):
-        load_checkpoint(args.checkpoint, model, device=device)
+    ckpt_path = args.checkpoint or os.path.join(cfg.OUTPUT_DIR, f"best_{cfg.MODEL}_fold0.pt")
+    if os.path.exists(ckpt_path):
+        load_checkpoint(ckpt_path, model, device=device)
     else:
-        print("Note: Running with initialized model weights (provide --checkpoint for trained weights).")
+        print(f"Note: Checkpoint '{ckpt_path}' not found, using initialized weights.")
 
     model.eval()
     extractor = ImageFeatureExtractor()
     transform = get_inference_transform(cfg.IMAGE_SIZE)
 
+    # Load PCA model if enabled
+    pca_model = None
+    if getattr(cfg, "USE_PCA_FEATURES", False):
+        pca_path = getattr(cfg, "PCA_MODEL_FILE", "dataset_512/heuristics_pca_v2.pt")
+        if os.path.exists(pca_path):
+            try:
+                pca_model = torch.load(pca_path, weights_only=False)
+                print(f"Loaded PCA model from '{pca_path}'")
+            except Exception as e:
+                print(f"Warning: Failed to load PCA model ({e})")
+
+    use_tta = (not args.no_tta) and cfg.TTA_ENABLED
+
     if args.image:
-        predict_single_image(args.image, model, device, extractor, transform, use_tta=not args.no_tta)
+        predict_single_image(args.image, model, device, extractor, transform, pca_model=pca_model, use_tta=use_tta)
     else:
-        # Default test on predict1.jpg and predict2.jpg if present
-        for test_img in ["predict1.jpg", "predict2.jpg"]:
+        # Default test on sample images in dataset_512
+        for test_img in ["dataset_512/DSCF3637.jpg", "dataset_512/20250809_192559.jpg"]:
             if os.path.exists(test_img):
-                predict_single_image(test_img, model, device, extractor, transform, use_tta=not args.no_tta)
+                predict_single_image(test_img, model, device, extractor, transform, pca_model=pca_model, use_tta=use_tta)
 
 
 if __name__ == "__main__":

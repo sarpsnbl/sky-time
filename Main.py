@@ -118,13 +118,15 @@ class FiLMFusionHead(nn.Module):
     def __init__(
         self,
         image_feat_dim: int   = 768,
-        metadata_dim:   int   = 108,
+        metadata_dim:   Optional[int] = None,
         hidden_dim:     int   = 256,
         dropout:        float = 0.3,
         use_mixture_head: Optional[bool] = None,
         num_modes:      int   = 2,
     ):
         super().__init__()
+        if metadata_dim is None:
+            metadata_dim = get_metadata_dim()
         if use_mixture_head is None:
             use_mixture_head = getattr(cfg, "USE_MIXTURE_HEAD", True)
         self.use_mixture_head = use_mixture_head
@@ -186,13 +188,15 @@ class MetadataFusionMLP(nn.Module):
     def __init__(
         self,
         image_feat_dim: int   = 768,
-        metadata_dim:   int   = 108,
+        metadata_dim:   Optional[int] = None,
         hidden_dim:     int   = 256,
         dropout:        float = 0.3,
         use_mixture_head: Optional[bool] = None,
         num_modes:      int   = 2,
     ):
         super().__init__()
+        if metadata_dim is None:
+            metadata_dim = get_metadata_dim()
         if use_mixture_head is None:
             use_mixture_head = getattr(cfg, "USE_MIXTURE_HEAD", True)
         self.use_mixture_head = use_mixture_head
@@ -349,10 +353,11 @@ class CircularMixtureLoss(nn.Module):
     Prevents destructive AM/PM cross-contamination by letting modes specialize
     between sunrise and sunset golden hours without penalizing the inactive mode.
     """
-    def __init__(self, beta_minutes: float = 10.0, temperature: float = 0.15, eps: float = 1e-7):
+    def __init__(self, beta_minutes: float = 10.0, temperature: float = 0.15, entropy_weight: float = 0.0, eps: float = 1e-7):
         super().__init__()
         self.beta = (beta_minutes / MINUTES_PER_DAY) * 2.0 * math.pi
         self.temperature = max(1e-4, temperature)
+        self.entropy_weight = entropy_weight
         self.eps = eps
 
     def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -386,7 +391,14 @@ class CircularMixtureLoss(nn.Module):
         scaled_logits = torch.stack([log_pi[:, 0] - (huber1 / self.temperature),
                                      log_pi[:, 1] - (huber2 / self.temperature)], dim=-1)
         nll = -torch.logsumexp(scaled_logits, dim=-1)
-        return nll.mean()
+        total_loss = nll.mean()
+
+        if self.entropy_weight > 0.0:
+            probs = torch.softmax(logits, dim=-1)
+            entropy = -(probs * log_pi).sum(dim=-1).mean()
+            total_loss = total_loss - self.entropy_weight * entropy
+
+        return total_loss
 
 class AngularCosineLoss(nn.Module):
     """
@@ -417,7 +429,8 @@ def get_loss_criterion(loss_type: Optional[str] = None, beta_minutes: float = 10
     lt = (loss_type or getattr(cfg, "LOSS_FUNCTION", "circular_mixture")).lower()
     if getattr(cfg, "USE_MIXTURE_HEAD", False) or "mix" in lt:
         temp = getattr(cfg, "MIXTURE_TEMPERATURE", 0.15)
-        return CircularMixtureLoss(beta_minutes=beta_minutes, temperature=temp)
+        entropy_weight = getattr(cfg, "ENTROPY_WEIGHT", 0.0)
+        return CircularMixtureLoss(beta_minutes=beta_minutes, temperature=temp, entropy_weight=entropy_weight)
     elif "smooth_l1" in lt or "huber" in lt or "geodesic" in lt:
         return CircularSmoothL1Loss(beta_minutes=beta_minutes)
     elif "cosine" in lt or "angular" in lt:
@@ -752,6 +765,7 @@ def train_fold(fold: int, device: torch.device) -> float:
         train_dataset, val_dataset, fold=fold, n_splits=cfg.N_SPLITS,
         batch_size=batch_size, num_workers=cfg.NUM_WORKERS,
         val_ratio=cfg.VAL_RATIO, use_weighted_sampler=cfg.WEIGHTED_SAMPLER,
+        split_strategy=getattr(cfg, "SPLIT_STRATEGY", "kfold"),
     )
 
     model = build_and_compile_model(device, params)
@@ -874,6 +888,8 @@ def main() -> None:
     parser.add_argument("--use-mixture-head", dest="use_mixture_head", action="store_true", default=None, help="Enable bimodal circular mixture head")
     parser.add_argument("--no-mixture-head", dest="use_mixture_head", action="store_false", help="Disable bimodal circular mixture head")
     parser.add_argument("--mixture-temp", dest="mixture_temperature", type=float, default=None, help="Mixture temperature")
+    parser.add_argument("--entropy-weight", dest="entropy_weight", type=float, default=None, help="Mixture entropy regularization weight")
+    parser.add_argument("--split-strategy", dest="split_strategy", type=str, choices=["kfold", "shufflesplit"], default=None, help="Cross-validation splitting strategy")
     parser.add_argument("--early-stopping", "--patience", dest="early_stopping", type=int, default=None, help="Patience (epochs without improvement) before early stopping")
     parser.add_argument("--eval-only", action="store_true", default=False, help="Run evaluation only")
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to checkpoint for resume or evaluation")

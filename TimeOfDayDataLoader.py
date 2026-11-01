@@ -1065,6 +1065,7 @@ def create_dataloaders(
     val_ratio:     float = 0.2,
     use_weighted_sampler: bool = False,
     persistent_workers: Optional[bool] = None,
+    split_strategy: Optional[str] = None,
 ) -> Tuple[DataLoader, DataLoader]:
 
     if len(train_dataset) != len(val_dataset):
@@ -1076,7 +1077,12 @@ def create_dataloaders(
 
     indices = np.arange(len(train_dataset))
 
-    splitter = ShuffleSplit(n_splits=n_splits, test_size=val_ratio, random_state=42)
+    strategy = (split_strategy or getattr(cfg, "SPLIT_STRATEGY", "kfold")).lower()
+    if strategy == "shufflesplit":
+        splitter = ShuffleSplit(n_splits=n_splits, test_size=val_ratio, random_state=42)
+    else:
+        splitter = KFold(n_splits=n_splits, shuffle=True, random_state=42)
+
     splits = list(splitter.split(indices))
     if fold >= len(splits):
         raise ValueError(f"Fold {fold} not found; must be 0–{n_splits - 1}.")

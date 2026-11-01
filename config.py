@@ -17,7 +17,8 @@ class Config:
     FOLD            = 0     
     N_SPLITS        = 5
     VAL_RATIO       = 0.2
-    TRAIN_ALL_FOLDS = False
+    TRAIN_ALL_FOLDS = True
+    SPLIT_STRATEGY  = "kfold"  # 'kfold' (strict disjoint folds) or 'shufflesplit' (legacy random subsampling)
 
     # --- Image Heuristic Features & Optical Physics ---------------------------
     USE_IMAGE_FEATURES = True
@@ -36,13 +37,14 @@ class Config:
     USE_MIXTURE_HEAD    = True     # Output bimodal circular hypotheses [v1, v2] + mode confidences [pi1, pi2]
     NUM_MIXTURE_MODES   = 2        # Bimodal (AM/Sunrise vs PM/Sunset)
     MIXTURE_TEMPERATURE = 0.15     # Softmin temperature for mixture likelihood assignment
+    ENTROPY_WEIGHT      = 0.005    # Optional entropy regularization penalty to prevent gating overconfidence
     LOSS_FUNCTION       = "circular_mixture"  # 'circular_mixture', 'circular_smooth_l1', 'angular_cosine'
     BETA_MINUTES        = 10.0     # Smooth transition threshold between quadratic and linear Huber penalty
     USE_ANGULAR_LOSS    = True     # Backward-compatible alias for non-MSE regression
 
     # --- Training & Hardware Optimizations ------------------------------------
     EPOCHS                  = 70
-    EARLY_STOPPING_PATIENCE = None  # None = disabled; int = stop after N epochs without val MAE improvement
+    EARLY_STOPPING_PATIENCE = 15   # None = disabled; int = stop after N epochs without val MAE improvement
     UNFREEZE_EPOCH          = None         
     BATCH_SIZE              = 8
     ACCUM_STEPS      = 1      # Effective batch size = BATCH_SIZE * ACCUM_STEPS
@@ -65,7 +67,7 @@ class Config:
     LABEL_NOISE_STD  = 0.0147
 
     # --- Test-Time Augmentation -----------------------------------------------
-    TTA_ENABLED = True
+    TTA_ENABLED = False  # Disabled: preserves strict physical solar azimuth consistency
     TTA_FLIPS   = 2
 
     # --- I/O & Execution ------------------------------------------------------
@@ -178,6 +180,8 @@ class Config:
             "output_dir": ("OUTPUT_DIR", str),
             "use_mixture_head": ("USE_MIXTURE_HEAD", bool),
             "mixture_temperature": ("MIXTURE_TEMPERATURE", float),
+            "entropy_weight": ("ENTROPY_WEIGHT", float),
+            "split_strategy": ("SPLIT_STRATEGY", str),
             "coordinated_flip": ("COORDINATED_FLIP", bool),
             "early_stopping": ("EARLY_STOPPING_PATIENCE", int),
         }
