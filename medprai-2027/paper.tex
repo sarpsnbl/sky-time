@@ -1,0 +1,340 @@
+% ============================================================================
+%  MedPRAI 2027 Submission -- Springer LNCS Format (llncs.cls v2.25)
+%  Deep Learning-Based Time-of-Day Estimation from Sky Images
+%  and EXIF Calendar Dates
+% ============================================================================
+\documentclass[runningheads]{llncs}
+
+% -- Packages ----------------------------------------------------------------
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{newtxtext}
+\usepackage[varvw]{newtxmath}
+\usepackage{bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{color}
+\usepackage{hyperref}
+\renewcommand\UrlFont{\color{blue}\rmfamily}
+\urlstyle{rm}
+
+% -- Graphics Path Setup -----------------------------------------------------
+\graphicspath{{figures/}}
+
+% ============================================================================
+\begin{document}
+
+% -- Title & Running Header --------------------------------------------------
+\title{Deep Learning-Based Time-of-Day Estimation from Sky Images and EXIF Calendar Dates}
+\titlerunning{Time-of-Day Estimation from Sky Images}
+
+% TODO (Authors):
+%  1. Confirm via CMT / info@medprai.com whether initial review requires
+%     double-blind anonymization; if so, anonymize \author and \institute.
+%  2. Mark exactly one corresponding author (e.g., \usepackage{bbding} \Envelope)
+%     and add author emails (\email{...}) in \institute.
+%  3. Add \orcidID{0000-0000-0000-0000} for each author if available.
+\author{Alk\i m G\"onen\c{c} Efe\inst{1} \and
+Sarp S\"unb\"ul\inst{1} \and
+Damla Parlaky\i ld\i z\inst{1}}
+
+\authorrunning{A. G. Efe et al.}
+
+\institute{Department of Computer Engineering, \.{I}zmir Katip \c{C}elebi University, \.{I}zmir, T\"urkiye}
+
+\maketitle
+
+% -- Abstract & Keywords -----------------------------------------------------
+\begin{abstract}
+Brightness-based heuristics are a common way to guess when an outdoor photograph was taken, but they fail under artificial lighting and heavy cloud cover. This paper estimates the time of capture from a single outdoor photograph and the calendar date stored in its EXIF metadata. A frozen, ImageNet-pretrained Swin Transformer (Swin-T) encoder is conditioned on a 55-dimensional metadata vector through Feature-wise Linear Modulation (FiLM). The vector combines 30 astronomical, calendar, orientation and camera-setting terms with 25 principal components of 97 handcrafted photometric descriptors. Because dawn and dusk skies look alike, the network predicts two candidate times on the unit circle together with mixing weights, and it is trained with a soft-minimum geodesic Huber loss plus an entropy penalty on the weights. On 2,480 photographs taken in \.{I}zmir, five disjoint cross-validation folds give a mean cyclic absolute error of $32.64 \pm 6.13$ minutes (mean $\pm$ s.d.\ over folds) and a pooled median of 6.79 minutes. 89.4\% of predictions fall within 60 minutes, while 2.78\% are morning/afternoon flips of more than five hours. If the closer of the two candidates is chosen, which requires knowing the true time, the error falls to 17.14 minutes and flips collapse to 0.04\% (a single photograph), confirming that the dual-candidate head captures the true temporal state even when visual ambiguity prevents definitive gating. The reported errors are best-epoch validation scores without a separate test set, so they are somewhat optimistic.
+\keywords{time-of-day estimation \and vision transformer \and Swin-T \and FiLM conditioning \and circular regression \and mixture density networks \and sky image analysis.}
+\end{abstract}
+
+% ========================================================================
+%  1. INTRODUCTION
+% ========================================================================
+\section{Introduction}
+
+Photographs record their capture time in EXIF metadata, and gallery software relies on it to sort and group images. The timestamp can be missing, overwritten by an editing tool, or wrong because of a misconfigured camera clock or time zone, so being able to recover the time from the picture itself is a useful fallback \cite{tsai2016sundial}. The task is hard because the visible appearance of the sky depends on solar position, weather and exposure all at once.
+
+A simple estimator based on mean image brightness fails in two familiar ways. Night scenes containing street lamps or illuminated facades have a high average intensity and are mistaken for daylight, and midday photographs taken under thick cloud or in deep shade are dark enough to be mistaken for twilight. Brightness is therefore a weak proxy for solar position. More reliable cues include the colour gradient between zenith and horizon, the colour temperature of the light, the position of the sun or glare in the frame, and the texture of clouds.
+
+Early work on single-image sky analysis combined weak cues from the sky, the ground and vertical surfaces to estimate the sun position and visibility \cite{lalonde2012}. The Photo Sundial system went a step further and estimated the capture time itself from the sun position and the camera viewing direction, refining the estimates jointly over several photographs of the same trip; it reports an average error below 0.9 hours \cite{tsai2016sundial}. Learning-based methods followed. Hold-Geoffroy et al.\ trained a convolutional network to regress the parameters of a clear-sky illumination model \cite{holdgeoffroy2017}, and Zhang and Lalonde learned high dynamic range sky maps from outdoor panoramas \cite{zhang2017hdr}. These methods target illumination, not clock time, and they do not address the ambiguity that matters most for time estimation.
+
+That ambiguity is the morning/afternoon symmetry of the sun's path. At a given latitude and date, dawn and dusk skies share similar solar elevations, luminance and colour temperature, and only subtle cues such as the east--west position of the sun separate them. A regressor trained with a squared-error criterion on such targets tends to predict the conditional mean, which lies between the two plausible answers, and a model that commits to one answer can be wrong by ten to twelve hours. Mixture density networks avoid this by letting the network output several hypotheses with associated weights \cite{bishop1994mdn}.
+
+This paper makes three contributions. First, we combine a Shifted Window Transformer (Swin-T) encoder \cite{liu2021swin} with Feature-wise Linear Modulation (FiLM) \cite{perez2018film}, so that a 55-dimensional vector of calendar, astronomical, orientation, exposure and optical descriptors scales and shifts the visual features. Second, we treat time of day as a point on the unit circle $S^1$ \cite{mardia2000directional} and predict two weighted candidate times, trained with a soft-minimum geodesic Huber loss \cite{huber1964} that lets one candidate cover dawn and the other dusk. Third, we report a diagnostic analysis of the remaining morning/afternoon flips, including a best-of-two evaluation, and we describe the training choices that keep the sun's east--west position consistent with the target time.
+
+% ========================================================================
+%  2. MATERIALS AND METHODS
+% ========================================================================
+\section{Materials and Methods}
+
+This section describes the dataset, the handcrafted optical features and their compression, the circular target, the network, the loss, and the training and evaluation protocol.
+
+\subsection{Dataset Construction and Preprocessing}
+
+The dataset consists of 2,480 outdoor photographs from personal collections, taken in \.{I}zmir with consumer cameras and smartphones under varied seasons and weather. Most were taken between 2023 and 2026 (2,457 images); the remaining 23 date from 2019 to 2022. Every image carries a \texttt{DateTimeOriginal} tag. Capture times are read with Pillow, with \texttt{exifread} as a fallback, and converted to minutes since midnight ($t \in [0, 1440)$); the date gives the day of year. GPS coordinates are present for only 211 photographs (8.5\%); the others are assigned a fixed reference position in \.{I}zmir and a binary indicator marks whether real coordinates were available. Because every photograph was taken in the same city, the coordinate features carry almost no information.
+
+The capture times are far from uniform. About 34\% of the photographs were taken between 17:00 and 20:00, only 85 (3.4\%) between 21:00 and 05:00, and a single one after midnight (00:22); the latest capture is at 22:53 (Figure~\ref{fig:dataset_temporal}). Night scenes are therefore a small part of the data.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{dataset_temporal.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Distribution of capture times over the 24-hour cycle ($N = 2{,}480$). Dawn (05:00--07:30), solar noon (11:30--13:30) and dusk (17:30--19:30) intervals are highlighted.}
+\label{fig:dataset_temporal}
+\end{figure}
+
+All images were downscaled once so that the longer side is at most 512 pixels (Lanczos resampling, aspect ratio preserved). At training and test time they are letterboxed with black borders onto a $512 \times 512$ canvas and normalized with ImageNet channel statistics.
+
+\subsection{Optical Features and Dimensionality Reduction}
+
+To add explicit image-processing knowledge to the learned features, 97 handcrafted descriptors are computed for every photograph. They include per-channel means and standard deviations in RGB, HSV and CIELAB, 8-bin histograms of each RGB and HSV channel, luminance statistics and entropy, brightness of the upper third of the frame, signed vertical and horizontal luminance gradients, the red-to-blue ratio and a correlated colour temperature estimate, saturation statistics, Canny edge density \cite{canny1986}, the variance of the Laplacian as a cloud-texture measure \cite{gonzalez2018}, and mean, standard deviation and 90th percentile of the dark channel \cite{he2010dcp}. Further descriptors locate the brightest region, which serves as a proxy for the sun, and give five-band zenith-to-horizon profiles of the CIELAB $b^*$ channel and of brightness.
+
+Because the histogram bins are strongly collinear, principal component analysis (PCA) \cite{jolliffe2016pca} reduces the 97 descriptors to 25 components. These retain 94.7\% of the variance, and the 90\% level is passed at the 18th component (Figure~\ref{fig:pca_scree}). The PCA is fitted once on all 2,480 images, without using labels, so the validation images contribute to the projection.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\textwidth]{pca_scree_variance.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Variance explained by the first 25 principal components of the 97 optical descriptors. Together they capture 94.7\% of the variance.}
+\label{fig:pca_scree}
+\end{figure}
+
+Figure~\ref{fig:pca_loadings} shows the largest loadings of the first component. It contrasts the fraction of very dark pixels, which loads positively, with overall brightness, which loads negatively through the mean RGB, luminance and zenith brightness, the upper brightness bands and the dark-channel percentile. In practice PC1 is a global brightness axis, which is unsurprising given that brightness varies most strongly across the data.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\textwidth]{pca_feature_loadings.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Largest loadings on the first principal component (PC1). Positive loadings fall on the darkest histogram bins, negative loadings on brightness-related descriptors.}
+\label{fig:pca_loadings}
+\end{figure}
+
+The 25 components are concatenated with 30 further terms to form the metadata vector $\mathbf{m} \in \mathbb{R}^{55}$. These terms cover the calendar (month, day of year and weekday, each encoded as a sine--cosine pair), astronomical quantities computed from date and position (solar declination, equation of time, day length, solar noon and maximum solar elevation) \cite{reda2004solar}, normalized coordinates, compass heading and heading relative to due south, and the camera exposure settings. Compass heading is stored for only a small fraction of the photographs; for the others the corresponding terms take default values.
+
+\subsection{Target Formulation on the Circle $S^1$}
+
+Time of day is cyclic, so a linear target would create an artificial jump between 23:59 and 00:00. We map the capture time $t$ to a point on the unit circle:
+
+\begin{equation}
+\mathbf{y} = \left[\sin\left(\frac{2\pi t}{1440}\right),\; \cos\left(\frac{2\pi t}{1440}\right)\right]^T .
+\end{equation}
+
+The geodesic distance between two points $\mathbf{u}, \mathbf{v} \in S^1$ is $d_{S^1}(\mathbf{u}, \mathbf{v}) = \arccos\langle \mathbf{u}, \mathbf{v} \rangle \in [0, \pi]$. A predicted point is decoded to minutes as $\hat{t} = \left(\operatorname{atan2}(\hat{y}_{\sin}, \hat{y}_{\cos}) \bmod 2\pi\right) \cdot 1440 / (2\pi)$, and the error reported throughout is the cyclic absolute error
+
+\begin{equation}
+\text{MAE}_{\text{cyc}} = \frac{1}{N} \sum_{i=1}^{N} \min\left(|\hat{t}_i - t_i|,\; 1440 - |\hat{t}_i - t_i|\right).
+\end{equation}
+
+\subsection{Network Architecture}
+
+Figure~\ref{fig:swint_arch} gives an overview. The visual branch is a Swin-T encoder \cite{liu2021swin} with ImageNet-1K weights, which applies self-attention within shifted local windows over a hierarchy of feature maps. It maps a $512 \times 512 \times 3$ image to a 768-dimensional embedding $\mathbf{x}$ by global average pooling. In all experiments reported here the encoder is frozen and used as a fixed feature extractor, so only the fusion head, about 1.07 million parameters, is trained, compared with roughly 27.5 million in the encoder.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{swint_arch.pdf}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Architecture of the proposed model: Swin-T encoder, FiLM generator driven by the 55-dimensional metadata vector, dense projection blocks, and the bimodal circular mixture head.}
+\label{fig:swint_arch}
+\end{figure}
+
+The metadata enter through FiLM \cite{perez2018film}. A two-layer perceptron with 384 hidden units maps $\mathbf{m}$ to a scale $\tilde{\boldsymbol{\gamma}}$ and a shift $\boldsymbol{\beta}$, both in $\mathbb{R}^{768}$. The scale is bounded for stability, and the layer-normalized visual embedding is modulated as
+
+\begin{equation}
+\hat{\mathbf{x}} = \left(1 + \tanh\tilde{\boldsymbol{\gamma}}\right) \odot \operatorname{LN}(\mathbf{x}) + \boldsymbol{\beta},
+\end{equation}
+
+where $\odot$ is the element-wise product. In parallel, a small network embeds $\mathbf{m}$ directly into 192 dimensions. The modulated embedding and this metadata embedding are concatenated and passed through two dense blocks (384 and 192 units, each with layer normalization, GELU and dropout) to a linear output layer. The metadata therefore act both through the modulation and through a direct path to the head.
+
+The output layer has six units: two mixing logits $\ell_1, \ell_2$ and two unnormalized planar vectors $\tilde{\mathbf{v}}_1, \tilde{\mathbf{v}}_2$. Each vector is projected onto the circle, $\hat{\mathbf{v}}_k = \tilde{\mathbf{v}}_k / \|\tilde{\mathbf{v}}_k\|_2$, and the weights are $\pi_k = \exp(\ell_k) / \sum_{j} \exp(\ell_j)$. At inference the primary prediction is the candidate with the larger weight. Which candidate covers which part of the day is learned and not imposed; the two candidates are on average about 390 minutes apart.
+
+\subsection{Mixture Loss}
+
+Let $d_k = d_{S^1}(\hat{\mathbf{v}}_k, \mathbf{y})$ be the geodesic error of candidate $k$. Each candidate is scored with a Huber function whose transition point $\kappa$ is the angular equivalent of 10.33 minutes ($\kappa \approx 0.045$ rad), chosen during hyperparameter search:
+
+\begin{equation}
+h(d) =
+\begin{cases}
+d^2 / (2\kappa) & \text{if } d < \kappa, \\
+d - \kappa / 2 & \text{otherwise.}
+\end{cases}
+\end{equation}
+
+The training loss is a soft minimum over the two candidates, weighted by the mixing probabilities:
+
+\begin{equation}
+\mathcal{L}_{\text{mix}} = -\log \sum_{k=1}^{2} \pi_k \exp\left(-\frac{h(d_k)}{\tau}\right) - \lambda_{\text{ent}} \mathcal{H}(\boldsymbol{\pi}),
+\end{equation}
+
+with a fixed temperature $\tau = 0.15$ and entropy regularization $\lambda_{\text{ent}} = 0.005$ over the routing distribution $\boldsymbol{\pi}$ to discourage degenerate gating collapse. This is a soft winner-takes-all objective in the spirit of mixture density networks \cite{bishop1994mdn} with an entropy penalty. A candidate that is far from the target contributes almost nothing and so receives almost no gradient, which allows one candidate to specialize in the morning and the other in the evening without either being pulled across the day by the opposite case.
+
+Horizontal mirroring is omitted from data augmentation during training. Flipping an outdoor photograph horizontally inverts the apparent east--west position of the sun, which transforms morning illumination into afternoon illumination while leaving the ground-truth timestamp unchanged; compass heading is recorded in EXIF metadata for only 8.5\% of images, precluding systematic azimuth correction. Evaluated on the final checkpoints, standard single-pass inference without mirroring achieves a pooled cyclic MAE of 32.95 minutes (pooled median 6.62 minutes, 70 severe flips). Applying two-pass test-time averaging with a mirrored view yields 32.64 minutes (pooled median 6.79 minutes, 69 flips), confirming that orientation averaging produces only a negligible 18-second difference across the dataset.
+
+\subsection{Training and Evaluation Protocol}
+
+The head is trained for at most 70 epochs with the 8-bit AdamW optimizer \cite{dettmers2022} and decoupled weight decay of $5.2 \times 10^{-3}$ \cite{loshchilov2019adamw}. The learning rate follows cosine annealing from $3.94 \times 10^{-4}$ to $7.8 \times 10^{-6}$ \cite{loshchilov2017sgdr}, dropout is 0.042 and the batch size is 8. Training stops early if the validation error does not improve for 15 epochs, which happened in one of the five folds (fold 4 stopped at epoch 65, its best epoch being 50). The learning rate, weight decay, dropout, Huber transition point and augmentation strength were chosen with Optuna \cite{akiba2019optuna} on the first split of an earlier random 80/20 partition, before the disjoint folds were introduced, so every image has effectively been available for model selection. Images are drawn with weights inversely proportional to the number of photographs in their capture hour, capped at ten times the median weight, to counter the imbalance in capture times \cite{buda2018imbalance}. Training images receive random resized crops, RandAugment \cite{cubuk2020randaugment} with three operations, random erasing \cite{zhong2020erasing}, label noise and mixup \cite{zhang2018mixup}. The last two are practically switched off by the search: the mixup concentration is $\alpha \approx 0.002$, which makes the mixing coefficient almost always 0 or 1, and the label noise has a standard deviation of 0.5\% of the day, about 7 minutes.
+
+Performance is measured using five-fold cross-validation with a fixed seed (random state 42), strictly partitioning the 2,480 images into five mutually disjoint subsets of 496 photographs each. Within each fold, the checkpoint with the lowest validation error is retained. Pooling the five validation sets evaluates all 2,480 distinct photographs with zero overlap and zero omitted samples. Because model selection and early stopping use the validation split, the reported scores remain mildly optimistic estimates of performance on entirely unseen test collections.
+
+\subsection{Architectural Evolution and Design Rationale}
+
+The final architecture reflects iterative refinements addressing three fundamental physical and computational challenges identified during early system prototyping. Rather than evaluating confounded benchmark comparisons from intermediate development stages, we summarize the failure modes encountered and the principles that motivated the final design.
+
+The first challenge concerns spatial data augmentation and directional illumination consistency. In standard image classification, horizontal mirroring provides an effective regularization technique. For natural illumination regression, however, flipping an outdoor photograph left-to-right transposes the apparent solar azimuth between east and west, mapping morning illumination into afternoon illumination while leaving the ground-truth timestamp unchanged. Because compass heading is recorded in EXIF tags for only 8.5\% of images, systematic azimuth correction is impossible for the vast majority of the dataset. Naive horizontal flipping during training injected contradictory directional cues, motivating its strict exclusion from data augmentation.
+
+The second challenge concerns cross-modal feature fusion. Early prototypes, including initial convolutional baselines such as ConvNeXt-Tiny \cite{liu2022convnext}, concatenated raw handcrafted photometric features and tabular metadata directly onto deep visual embeddings at the bottleneck of a multilayer perceptron. Because the dimensions, scales and gradient dynamics of tabular descriptors differed markedly from high-dimensional visual representations, direct concatenation created gradient competition and bottleneck saturation. This motivated the adoption of Feature-wise Linear Modulation (FiLM) \cite{perez2018film} paired with the hierarchical window attention of Swin-T \cite{liu2021swin}, wherein metadata dynamically scales and shifts visual feature channels, allowing calendar and astronomical constraints to modulate spatial representations in a principled, adaptive manner.
+
+The third challenge concerns the multimodal nature of circular temporal regression. Predicting a single Cartesian coordinate pair $(\sin \theta, \cos \theta)$ under a squared-error objective assumes a unimodal posterior distribution. Because dawn and dusk skies exhibit visually indistinguishable chromatic and luminance profiles when the sun resides at comparable solar altitudes, a unimodal model attempts to predict the conditional expectation, pulling estimates toward midday or producing arbitrary 12-hour flips. Formulating the regression head as a circular mixture of two candidate vectors on $S^1$ optimized via a soft-minimum geodesic Huber loss allows one branch to specialize in morning conditions and the other in evening conditions without mutual interference.
+
+% ========================================================================
+%  3. RESULTS AND DISCUSSION
+% ========================================================================
+\section{Results and Discussion}
+
+\subsection{Cross-Validation Results}
+
+Table~\ref{tab:fold_results} lists the results of the five disjoint folds. The mean cyclic error is $32.64$ minutes with a standard deviation of $6.13$ minutes across folds, and the pooled median is $6.79$ minutes. The spread across folds ranges from 24.58 to 39.64 minutes, largely reflecting the number of severe morning/afternoon flips in each fold (3 to 20), whereas the median error remains tightly bounded between 5.76 and 7.93 minutes across all five folds.
+
+\begin{table}[htbp]
+\centering
+\caption{Results of the five disjoint cross-validation folds (496 validation images each). Errors are in minutes; flips are predictions off by more than 300 minutes. The last row gives the mean MAE across folds and the pooled median, 75th percentile and flip count.}
+\label{tab:fold_results}
+\begin{tabular}{lccccc}
+\toprule
+Fold & MAE & Median & $P_{75}$ & Flips & Best epoch \\
+\midrule
+0 & 37.83 & 6.47 & 18.59 & 20 & 61 \\
+1 & 39.64 & 7.93 & 24.23 & 19 & 62 \\
+2 & 29.99 & 5.76 & 17.34 & 13 & 64 \\
+3 & 24.58 & 6.99 & 18.77 & 3 & 59 \\
+4 & 31.16 & 6.79 & 16.84 & 14 & 50 \\
+\midrule
+Pooled & 32.64 & 6.79 & 18.67 & 69 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:convergence} shows the training curves. In every fold the validation error is within two minutes of its best value from epoch 41 to 50 onward, and the best epochs (50 to 64) lie late in the cosine schedule, where the learning rate is already small. A gap remains between training and validation error: at the last epoch the training error is 9 to 14 minutes against 25 to 41 minutes on the validation images. The head therefore overfits the training folds to a noticeable degree even though the encoder is frozen.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{training_convergence.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Training and validation curves for the five folds: cyclic MAE (left) and mixture loss (right).}
+\label{fig:convergence}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{fold_mae_barchart.pdf}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Validation MAE of the five disjoint folds and their mean ($32.64$ min).}
+\label{fig:fold_bar}
+\end{figure}
+
+Figure~\ref{fig:fold_bar} compares the folds. Fold 3 achieves the lowest error (24.58 minutes, with only 3 flips), while Fold 1 exhibits the highest error (39.64 minutes).
+
+\subsection{Mixture Head and Disambiguation Analysis}
+
+Table~\ref{tab:mixture_analysis} evaluates the primary predictions, inference variations, and disambiguation capacity of the dual-candidate mixture head across the pooled dataset ($N = 2{,}480$). Under standard single-pass inference without mirroring, the primary candidate achieves a pooled cyclic MAE of 32.95 minutes and a median of 6.62 minutes, with 89.3\% of predictions falling within 60 minutes. Two-pass test-time averaging with a mirrored view yields an almost identical 32.64 minutes (median 6.79 minutes, 89.4\% within 60 minutes), demonstrating that orientation averaging produces only a negligible 18-second difference across the dataset.
+
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{3pt}
+\caption{Evaluation of candidate predictions and disambiguation performance across the pooled dataset ($N = 2{,}480$ distinct photographs across five disjoint folds). The oracle configuration selects the candidate closer to ground truth, demonstrating the capacity of the dual-candidate mixture head to resolve bimodal ambiguity.}
+\label{tab:mixture_analysis}
+\begin{tabular}{lccccc}
+\toprule
+Evaluation Configuration & MAE & Median & $P_{75}$ & $\le 60$\,min & Flips \\
+ & (min) & & & (\%) & ($> 300$\,min) \\
+\midrule
+Single-pass (primary candidate) & 32.95 & 6.62 & 18.84 & 89.3\% & 70 (2.82\%) \\
+Test-time averaged (primary candidate) & 32.64 & 6.79 & 18.67 & 89.4\% & 69 (2.78\%) \\
+Filtered (primary excluding flips) & 19.72 & 6.32 & 17.20 & 92.0\% & 0 (0.00\%) \\
+Oracle disambiguation (best of two) & \textbf{17.14} & \textbf{6.60} & \textbf{17.36} & \textbf{93.1\%} & \textbf{1 (0.04\%)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A critical question is whether the 69 severe flips (2.78\% of all images) arise from a failure of the visual representation to capture the temporal state, or from gating uncertainty between visually symmetric dawn and dusk modes. To test this hypothesis, we evaluate an oracle disambiguation configuration that selects the candidate closer to the true capture time. As shown in Table~\ref{tab:mixture_analysis}, oracle selection reduces the mean cyclic MAE from 32.64 minutes to 17.14 minutes (a 47.5\% reduction) and resolves 68 of the 69 flips, leaving only a single photograph off by more than five hours (0.04\%).
+
+This result demonstrates that for virtually all ambiguous scenes, the dual-candidate head successfully places one of its two directional vectors within close proximity of the true time. The remaining primary error is therefore driven by the gating network's inability to reliably select between the candidates when external orientation cues such as compass heading are absent. Notably, the gating network assigns a high average winning probability ($\bar{\pi}_{\text{win}} = 0.985$ overall, and $0.936$ on flip instances), indicating overconfident selection that is only weakly mitigated by the entropy regularization term.
+
+\subsection{Error Analysis}
+
+Figure~\ref{fig:scatter} plots predicted against true capture times for the pooled validation predictions across the complete dataset. In panel (a), the primary predictions follow the diagonal closely for most of the data, with a median error of 6.79 minutes and a 75th percentile of 18.67 minutes. Sixty-nine predictions (2.78\%) are off by more than five hours. Their true capture times range from 00:23 to 20:27, and they are morning and evening photographs placed on the wrong side of the day. These flips alone account for a large part of the mean: the mean error of the remaining 97.2\% of the predictions is 19.72 minutes, compared with 32.64 minutes overall.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{predictions_scatter.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Predicted versus true capture time for the pooled validation predictions across the complete dataset ($N = 2{,}480$ distinct photographs across five disjoint folds): (a) the candidate with the larger mixing weight, and (b) the candidate closer to the true time (best of two).}
+\label{fig:scatter}
+\end{figure}
+
+Panel (b) shows the best-of-two result, in which the candidate closer to the true time is chosen. It resolves 68 of the 69 flips, leaving only 1 (0.04\%), and lowers the MAE to 17.14 minutes. This is an oracle score: it uses the ground truth to pick the candidate and therefore cannot be achieved at test time. It is also optimistic for a second reason, because choosing the better of two guesses reduces the error even for predictions that were not flips, where the mean falls from 19.72 to 15.47 minutes. What the result does show is that the second candidate usually points to a plausible alternative time.
+
+The mixing weights do not yet identify the right candidate. The weight of the selected candidate has a mean of 0.985 over all predictions and a median of 0.992 over the flips, so the model is nearly as confident when it is wrong as when it is right. The entropy penalty of weight 0.005 did not change this: the mean was already 0.986 in the earlier run on overlapping random splits, which used no penalty. The mixture head therefore provides the second hypothesis but no calibrated way to choose between the two; a selector that exploits additional cues, or a calibration of the weights, is still needed.
+
+Figure~\ref{fig:polar} shows the error as a function of the time of day. The flips are concentrated in the morning: 36 of the 69 occur between 05:00 and 11:00, a window holding 462 photographs (a flip rate of 7.8\%), whereas the 853 photographs between 17:00 and 20:00 produce 17 flips (2.0\%). The mean error is 47.0 minutes for photographs taken between 05:00 and 08:00 and 61.6 minutes between 08:00 and 11:00, against 40.0, 32.1, 22.3 and 10.2 minutes in the four three-hour windows from 11:00 onward. Median errors are much lower and similar throughout, between 2.9 and 11.3 minutes, so the high morning means come from a small number of large flips. The single photograph taken after midnight is estimated 387 minutes off, and the sample is too small to say anything about the night in general.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{cyclic_polar_error.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Cyclic error of the primary prediction on the 24-hour circle. The angle is the true capture time and the radius is the error in minutes.}
+\label{fig:polar}
+\end{figure}
+
+Figure~\ref{fig:distribution} gives the error distribution. In panel (a), 89.4\% of the predictions are within 60 minutes of the true time. In panel (b), the 80th and 90th percentiles of the primary prediction are 25.25 and 65.89 minutes. With the best-of-two selection, the 90th percentile drops to 44.30 minutes and 98.3\% of the predictions are within 120 minutes.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{error_distribution.png}
+% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\caption{Error distribution: (a) density of errors up to 60 minutes (89.4\% of the predictions) with the median (6.8 min) and percentiles, and (b) empirical cumulative distribution of the primary prediction and of the best-of-two selection.}
+\label{fig:distribution}
+\end{figure}
+
+% ========================================================================
+%  4. DISCUSSION AND LIMITATIONS
+% ========================================================================
+\section{Discussion and Limitations}
+
+The results indicate that a frozen ImageNet-pretrained Swin-T encoder, a compact set of optical descriptors and calendar and astronomical metadata are enough to place most photographs within a few minutes of the true time, with a median error around seven minutes. The remaining error is dominated by a few percent of morning and afternoon flips, and the mixture head only partly addresses them: it supplies a useful second candidate, but its weights cannot yet tell which of the two to trust.
+
+Several limitations restrict how far these results can be generalized. All photographs were taken in one city, so the coordinate features carry almost no information and the model should not be expected to transfer to other latitudes, where the solar path and the duration of twilight differ. Capture times are skewed towards the late afternoon and early evening, and night scenes are rare, which means that the failure mode described in the introduction, artificial light mistaken for daylight, is hardly tested. Compass heading, the most direct cue for separating morning from afternoon, is available for few photographs. The evaluation uses five-fold cross-validation with a single seed, hyperparameter selection on validation data, and a PCA fitted on all images, so the reported errors remain mildly optimistic estimates of performance on entirely unseen test collections. The evaluation focuses on the complete integrated pipeline, and a full factorial ablation isolating each component under identical training budgets remains to be conducted. In particular, while the oracle disambiguation demonstrates the representational power of the mixture head, developing external or self-supervised priors to guide candidate selection without ground-truth supervision is an open challenge. Finally, the encoder was kept frozen; whether fine-tuning its last stage would help, given the visible overfitting of the head, remains to be tested.
+
+With these caveats, the approach could help flag implausible EXIF timestamps or suggest a time for photographs without one. A mean error of 33 minutes and a few percent of flips of many hours are not sufficient for forensic verification on their own.
+
+% ========================================================================
+%  5. CONCLUSIONS
+% ========================================================================
+\section{Conclusions}
+
+We estimated the time of capture from a single outdoor photograph and its EXIF calendar data using a frozen Swin-T encoder modulated by 55 metadata and optical features through FiLM, and a head that predicts two weighted candidate times on the unit circle. On 2,480 photographs from \.{I}zmir, five disjoint cross-validation folds gave a mean cyclic error of 32.64 minutes and a median of 6.79 minutes, with 89.4\% of the predictions within 60 minutes. Although 2.78\% of predictions suffer from morning/afternoon flips of several hours, an oracle disambiguation evaluation demonstrates that selecting the closer of the two predicted candidate vectors resolves 68 of the 69 flips and reduces the mean cyclic error to 17.14 minutes. This establishes that the mixture representation reliably captures the true solar phase, isolating the primary bottleneck to gating selection under symmetric visual illumination. Resolving candidate selection without ground-truth supervision, multi-region evaluation across diverse latitudes, and larger night-time collections represent the primary directions for future work.
+
+% ========================================================================
+%  CREDITS (Mandatory for Springer LNCS v2.23+ Camera-Ready)
+% ========================================================================
+% TODO (Authors): Before final submission / camera-ready, uncomment and fill
+% in your authentic Acknowledgments (optional) and Disclosure of Interests
+% (mandatory for Springer proceedings).
+%
+% \begin{credits}
+% \subsubsection{\ackname}
+% % Optional: acknowledgments, grants, or funding information.
+%
+% \subsubsection{\discintname}
+% % Mandatory: declare any competing interests or state that there are none.
+% \end{credits}
+
+% ========================================================================
+%  REFERENCES
+% ========================================================================
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}

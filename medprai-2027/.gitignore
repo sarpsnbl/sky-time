@@ -1,0 +1,21 @@
+# LaTeX temporary and auxiliary build files
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.spl
+*.dvi
+*.ps
+*.nav
+*.snm
+*.vrb
+DescriptionTexts.txt
+__pycache__/
+*.pyc
