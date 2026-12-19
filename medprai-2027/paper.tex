@@ -16,6 +16,9 @@
 \usepackage{color}
 \usepackage{hyperref}
 \usepackage{marvosym}% \Letter for the corresponding-author marker
+\renewcommand{\topfraction}{0.95}% allow two figures at the top of a page
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.8}
 \providecommand{\Description}[1]{}% alt-text hook (no-op unless defined elsewhere)
 \renewcommand\UrlFont{\color{blue}\rmfamily}
 \urlstyle{rm}
@@ -32,7 +35,7 @@
 
 \author{Sarp S\"unb\"ul\inst{1}\orcidID{0009-0006-6458-7762} \and
 Alk\i m G\"onen\c{c} Efe\inst{1}\orcidID{0009-0004-3648-8957} \and
-Damla Parlaky\i ld\i z\inst{1}\orcidID{0009-0006-1760-614X} \and
+Damla Parlaky\i ld\i z\inst{1}\orcidID{0009-0006-1760-614\mathrm{X}} \and
 Fatma G\"unseli \c{C}\i kla\c{c}and\i r\inst{1}\textsuperscript{(\Letter)}\orcidID{0000-0001-6182-7173}}
 
 \authorrunning{S. S\"unb\"ul et al.}
@@ -76,7 +79,7 @@ The dataset consists of 2,480 outdoor photographs from personal collections, tak
 
 The capture times are far from uniform. About 34\% of the photographs were taken between 17:00 and 20:00, only 85 (3.4\%) between 21:00 and 05:00, and a single one after midnight (00:22); the latest capture is at 22:53 (Figure~\ref{fig:dataset_temporal}). Night scenes are therefore a small part of the data.
 
-\begin{figure}[htbp]
+\begin{figure}[t]
 \centering
 \includegraphics[width=0.92\textwidth]{dataset_temporal.pdf}
 \Description{Histogram of the 2,480 photograph capture times over the 24-hour day, with dawn, solar noon and dusk intervals shaded; most photographs fall in the late afternoon and evening, very few at night.}
@@ -92,7 +95,7 @@ To add explicit image-processing knowledge to the learned features, 97 handcraft
 
 Because the histogram bins are strongly collinear, principal component analysis (PCA) \cite{jolliffe2016pca} reduces the 97 descriptors to 25 components. These retain 94.7\% of the variance, and the 90\% level is passed at the 18th component (Figure~\ref{fig:pca_scree}). The PCA is fitted once on all 2,480 images, without using labels, so the validation images contribute to the projection.
 
-\begin{figure}[htbp]
+\begin{figure}[t]
 \centering
 \includegraphics[width=0.90\textwidth]{pca_scree_variance.pdf}
 \Description{Bar chart and cumulative curve of variance explained by the first 25 principal components of the 97 optical descriptors, reaching 94.7 percent in total.}
@@ -102,7 +105,7 @@ Because the histogram bins are strongly collinear, principal component analysis 
 
 Figure~\ref{fig:pca_loadings} shows the largest loadings of the first component. It contrasts the fraction of very dark pixels, which loads positively, with overall brightness, which loads negatively through the mean RGB, luminance and zenith brightness, the upper brightness bands and the dark-channel percentile. In practice PC1 is a global brightness axis, which is unsurprising given that brightness varies most strongly across the data.
 
-\begin{figure}[htbp]
+\begin{figure}[t]
 \centering
 \includegraphics[width=0.90\textwidth]{pca_feature_loadings.pdf}
 \Description{Horizontal bar chart of the largest feature loadings on the first principal component, with dark histogram bins positive and brightness descriptors negative.}
@@ -132,7 +135,7 @@ Figure~\ref{fig:swint_arch} gives an overview. The visual branch is a Swin-T enc
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{swint_arch.pdf}
+\includegraphics[width=0.85\textwidth]{swint_arch.pdf}
 \Description{Block diagram of the model: a Swin-T encoder, a FiLM generator fed by the 55-dimensional metadata vector, dense projection blocks, and a head that outputs two circular time candidates with mixing weights.}
 \caption{Architecture of the proposed model: Swin-T encoder, FiLM generator driven by the 55-dimensional metadata vector, dense projection blocks, and the bimodal circular mixture head.}
 \label{fig:swint_arch}
@@ -214,7 +217,7 @@ Pooled & 32.64 & 6.79 & 18.67 & 69 & --- \\
 \end{tabular}
 \end{table}
 
-Figure~\ref{fig:convergence} shows the training curves. In every fold the validation error is within two minutes of its best value from epoch 41 to 50 onward, and the best epochs (50 to 64) lie late in the cosine schedule, where the learning rate is already small. A gap remains between training and validation error: at the last epoch the training error is 9 to 14 minutes against 25 to 41 minutes on the validation images. The head therefore overfits the training folds to a noticeable degree even though the encoder is frozen.
+Figure~\ref{fig:convergence} shows the training curves. In every fold the validation error is within two minutes of its best value from epoch 41 to 50 onward, and the best epochs (50 to 64) lie late in the cosine schedule. At the last epoch the training error is 9 to 14 minutes against 25 to 41 minutes on the validation images, so the head overfits the training folds noticeably even though the encoder is frozen.
 
 \begin{figure}[t]
 \centering
@@ -224,19 +227,12 @@ Figure~\ref{fig:convergence} shows the training curves. In every fold the valida
 \label{fig:convergence}
 \end{figure}
 
-\begin{figure}[htbp]
-\centering
-\includegraphics[width=0.85\textwidth]{fold_mae_barchart.pdf}
-\Description{Bar chart of the validation mean absolute error of each of the five folds with a horizontal line at the mean of 32.64 minutes.}
-\caption{Validation MAE of the five disjoint folds and their mean ($32.64$ min).}
-\label{fig:fold_bar}
-\end{figure}
 
-Figure~\ref{fig:fold_bar} compares the folds. Fold 3 achieves the lowest error (24.58 minutes, with only 3 flips), while Fold 1 exhibits the highest error (39.64 minutes).
+Figure~\ref{fig:fold_bar} summarizes the per-fold errors: Fold 3 is the lowest (24.58 minutes, 3 flips) and Fold 1 the highest (39.64 minutes).
 
 \subsection{Mixture Head and Disambiguation Analysis}
 
-Table~\ref{tab:mixture_analysis} evaluates the primary predictions, inference variations, and disambiguation capacity of the dual-candidate mixture head across the pooled dataset ($N = 2{,}480$). Under standard single-pass inference without mirroring, the primary candidate achieves a pooled cyclic MAE of 32.95 minutes and a median of 6.62 minutes, with 89.3\% of predictions falling within 60 minutes. Two-pass test-time averaging with a mirrored view yields an almost identical 32.64 minutes (median 6.79 minutes, 89.4\% within 60 minutes), demonstrating that orientation averaging produces only a negligible 18-second difference across the dataset.
+Table~\ref{tab:mixture_analysis} evaluates the primary predictions, inference variants and disambiguation capacity of the mixture head on the pooled dataset ($N = 2{,}480$). Without mirroring, the primary candidate reaches a pooled cyclic MAE of 32.95 minutes (median 6.62 minutes, 89.3\% within 60 minutes). Two-pass test-time averaging with a mirrored view gives 32.64 minutes (median 6.79 minutes, 89.4\% within 60 minutes), a negligible 18-second difference.
 
 \begin{table}[htbp]
 \centering
@@ -256,13 +252,21 @@ Oracle disambiguation (best of two) & \textbf{17.14} & \textbf{6.60} & \textbf{1
 \end{tabular}
 \end{table}
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.75\textwidth]{fold_mae_barchart.pdf}
+\Description{Bar chart of the validation mean absolute error of each of the five folds with a horizontal line at the mean of 32.64 minutes.}
+\caption{Validation MAE of the five disjoint folds and their mean ($32.64$ min).}
+\label{fig:fold_bar}
+\end{figure}
+
 A critical question is whether the 69 severe flips (2.78\% of all images) arise from a failure of the visual representation to capture the temporal state, or from gating uncertainty between visually symmetric dawn and dusk modes. To test this hypothesis, we evaluate an oracle disambiguation configuration that selects the candidate closer to the true capture time. As shown in Table~\ref{tab:mixture_analysis}, oracle selection reduces the mean cyclic MAE from 32.64 minutes to 17.14 minutes (a 47.5\% reduction) and resolves 68 of the 69 flips, leaving only a single photograph off by more than five hours (0.04\%).
 
 This result demonstrates that for virtually all ambiguous scenes, the dual-candidate head successfully places one of its two directional vectors within close proximity of the true time. The remaining primary error is therefore driven by the gating network's inability to reliably select between the candidates when external orientation cues such as compass heading are absent. Notably, the gating network assigns a high average winning probability ($\bar{\pi}_{\text{win}} = 0.985$ overall, and $0.936$ on flip instances), indicating overconfident selection that is only weakly mitigated by the entropy regularization term.
 
 \subsection{Error Analysis}
 
-Figure~\ref{fig:scatter} plots predicted against true capture times for the pooled validation predictions across the complete dataset. In panel (a), the primary predictions follow the diagonal closely for most of the data, with a median error of 6.79 minutes and a 75th percentile of 18.67 minutes. Sixty-nine predictions (2.78\%) are off by more than five hours. Their true capture times range from 00:22 to 20:27, and they are morning and evening photographs placed on the wrong side of the day. These flips alone account for a large part of the mean: the mean error of the remaining 97.2\% of the predictions is 19.72 minutes, compared with 32.64 minutes overall.
+In Figure~\ref{fig:scatter}(a) the primary predictions follow the diagonal for most photographs (median error 6.79 minutes, 75th percentile 18.67 minutes). Sixty-nine predictions (2.78\%) are off by more than five hours. Their true capture times range from 00:22 to 20:27, and they are morning and evening photographs placed on the wrong side of the day. These flips alone account for a large part of the mean: the mean error of the remaining 97.2\% of the predictions is 19.72 minutes, compared with 32.64 minutes overall.
 
 \begin{figure}[t]
 \centering
@@ -272,21 +276,17 @@ Figure~\ref{fig:scatter} plots predicted against true capture times for the pool
 \label{fig:scatter}
 \end{figure}
 
-Panel (b) shows the best-of-two result, in which the candidate closer to the true time is chosen. It resolves 68 of the 69 flips, leaving only 1 (0.04\%), and lowers the MAE to 17.14 minutes. This is an oracle score: it uses the ground truth to pick the candidate and therefore cannot be achieved at test time. It is also optimistic for a second reason, because choosing the better of two guesses reduces the error even for predictions that were not flips, where the mean falls from 19.72 to 15.47 minutes. What the result does show is that the second candidate usually points to a plausible alternative time.
+Panel (b) shows the best-of-two result: choosing the candidate closer to the true time resolves 68 of the 69 flips (1 remains, 0.04\%) and lowers the MAE to 17.14 minutes. This oracle score uses the ground truth and cannot be achieved at test time. It is also optimistic because picking the better of two guesses lowers the error even for non-flips, from 19.72 to 15.47 minutes. It does show that the second candidate usually points to a plausible alternative time.
 
-The mixing weights do not yet identify the right candidate. The weight of the selected candidate has a mean of 0.985 over all predictions and a median of 0.992 over the flips, so the model is nearly as confident when it is wrong as when it is right. The entropy penalty of weight 0.005 did not change this: the mean was already 0.986 in the earlier run on overlapping random splits, which used no penalty. The mixture head therefore provides the second hypothesis but no calibrated way to choose between the two; a selector that exploits additional cues, or a calibration of the weights, is still needed.
+The mixing weights do not yet identify the right candidate. The selected candidate's weight has a mean of 0.985 over all predictions and a median of 0.992 over the flips, so the model is nearly as confident when wrong as when right. The entropy penalty of 0.005 did not change this: the mean was already 0.986 in the earlier run on overlapping random splits, which used no penalty. The head thus provides a second hypothesis but no calibrated way to choose between the two; a selector using additional cues, or calibrated weights, is still needed.
 
-Figure~\ref{fig:polar} shows the error as a function of the time of day. The flips are concentrated in the morning: 36 of the 69 occur between 05:00 and 11:00, a window holding 462 photographs (a flip rate of 7.8\%), whereas the 853 photographs between 17:00 and 20:00 produce 17 flips (2.0\%). The mean error is 47.0 minutes for photographs taken between 05:00 and 08:00 and 61.6 minutes between 08:00 and 11:00, against 40.0, 32.1, 22.3 and 10.2 minutes in the four three-hour windows from 11:00 onward. Median errors are much lower and similar throughout, between 2.9 and 11.3 minutes, so the high morning means come from a small number of large flips. The single photograph taken after midnight is estimated 387 minutes off, and the sample is too small to say anything about the night in general.
-
-\begin{figure}[htbp]
+\begin{figure}[t]
 \centering
 \includegraphics[width=0.68\textwidth]{cyclic_polar_error.pdf}
 \Description{Polar plot over the 24-hour circle where the angle is the true capture time and the radius is the cyclic error in minutes of the primary prediction.}
 \caption{Cyclic error of the primary prediction on the 24-hour circle. The angle is the true capture time and the radius is the error in minutes.}
 \label{fig:polar}
 \end{figure}
-
-Figure~\ref{fig:distribution} gives the error distribution. In panel (a), 89.4\% of the predictions are within 60 minutes of the true time. In panel (b), the 80th and 90th percentiles of the primary prediction are 25.25 and 65.89 minutes. With the best-of-two selection, the 90th percentile drops to 44.30 minutes and 98.3\% of the predictions are within 120 minutes.
 
 \begin{figure}[t]
 \centering
@@ -295,6 +295,11 @@ Figure~\ref{fig:distribution} gives the error distribution. In panel (a), 89.4\%
 \caption{Error distribution: (a) density of errors up to 60 minutes (89.4\% of the predictions) with the median (6.8 min) and percentiles, and (b) empirical cumulative distribution of the primary prediction and of the best-of-two selection.}
 \label{fig:distribution}
 \end{figure}
+
+\newpage
+Figure~\ref{fig:polar} shows the error by time of day. The flips concentrate in the morning: 36 of the 69 occur between 05:00 and 11:00 (462 photographs, 7.8\%), against 17 flips (2.0\%) among the 853 photographs between 17:00 and 20:00. Mean errors are 47.0 minutes for 05:00--08:00 and 61.6 for 08:00--11:00, against 40.0, 32.1, 22.3 and 10.2 in the four three-hour windows from 11:00 onward, while median errors stay between 2.9 and 11.3 minutes, so the morning means come from a few large flips. The one photograph after midnight is 387 minutes off.
+
+Figure~\ref{fig:distribution} gives the error distribution. In panel (a), 89.4\% of the predictions are within 60 minutes of the true time. In panel (b), the 80th and 90th percentiles of the primary prediction are 25.25 and 65.89 minutes. With the best-of-two selection, the 90th percentile drops to 44.30 minutes and 98.3\% of the predictions are within 120 minutes.
 
 % ========================================================================
 %  4. DISCUSSION AND LIMITATIONS
