@@ -40,9 +40,9 @@ def plot_fold_mae_pdf(out_path: Path) -> Path:
     fold_best_maes = [37.83, 39.64, 29.99, 24.58, 31.16]
     fold_names = [f"Fold {i}" for i in range(len(fold_best_maes))]
 
-    # Match visualize.py: population s.d. (ddof=0) -> 32.64 ± 5.48 min
+    # Match visualize.py: sample s.d. (ddof=1) -> 32.64 ± 6.13 min
     mean_score = float(np.mean(fold_best_maes))
-    std_score = float(np.std(fold_best_maes, ddof=0))
+    std_score = float(np.std(fold_best_maes, ddof=1))
 
     # 1:1 physical canvas matching 0.85\textwidth in LNCS (0.85 * 4.803 in = 4.083 in)
     fig, ax = plt.subplots(figsize=(4.08, 2.62))

@@ -15,6 +15,8 @@
 \usepackage{booktabs}
 \usepackage{color}
 \usepackage{hyperref}
+\usepackage{marvosym}% \Letter for the corresponding-author marker
+\providecommand{\Description}[1]{}% alt-text hook (no-op unless defined elsewhere)
 \renewcommand\UrlFont{\color{blue}\rmfamily}
 \urlstyle{rm}
 
@@ -28,19 +30,15 @@
 \title{Deep Learning-Based Time-of-Day Estimation from Sky Images and EXIF Calendar Dates}
 \titlerunning{Time-of-Day Estimation from Sky Images}
 
-% TODO (Authors):
-%  1. Confirm via CMT / info@medprai.com whether initial review requires
-%     double-blind anonymization; if so, anonymize \author and \institute.
-%  2. Mark exactly one corresponding author (e.g., \usepackage{bbding} \Envelope)
-%     and add author emails (\email{...}) in \institute.
-%  3. Add \orcidID{0000-0000-0000-0000} for each author if available.
-\author{Alk\i m G\"onen\c{c} Efe\inst{1} \and
-Sarp S\"unb\"ul\inst{1} \and
-Damla Parlaky\i ld\i z\inst{1}}
+\author{Sarp S\"unb\"ul\inst{1}\orcidID{0009-0006-6458-7762} \and
+Alk\i m G\"onen\c{c} Efe\inst{1}\orcidID{0009-0004-3648-8957} \and
+Damla Parlaky\i ld\i z\inst{1}\orcidID{0009-0006-1760-614X} \and
+Fatma G\"unseli \c{C}\i kla\c{c}and\i r\inst{1}\textsuperscript{(\Letter)}\orcidID{0000-0001-6182-7173}}
 
-\authorrunning{A. G. Efe et al.}
+\authorrunning{S. S\"unb\"ul et al.}
 
-\institute{Department of Computer Engineering, \.{I}zmir Katip \c{C}elebi University, \.{I}zmir, T\"urkiye}
+\institute{Department of Computer Engineering, \.{I}zmir Katip \c{C}elebi University, \.{I}zmir, T\"urkiye\\
+\email{sarpsnbl@gmail.com}, \email{efe2004alkim@gmail.com}, \email{damlaparlakyildiz02@gmail.com}, \email{fatmagunseli.yasar@ikcu.edu.tr}}
 
 \maketitle
 
@@ -80,8 +78,8 @@ The capture times are far from uniform. About 34\% of the photographs were taken
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=0.92\textwidth]{dataset_temporal.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=0.92\textwidth]{dataset_temporal.pdf}
+\Description{Histogram of the 2,480 photograph capture times over the 24-hour day, with dawn, solar noon and dusk intervals shaded; most photographs fall in the late afternoon and evening, very few at night.}
 \caption{Distribution of capture times over the 24-hour cycle ($N = 2{,}480$). Dawn (05:00--07:30), solar noon (11:30--13:30) and dusk (17:30--19:30) intervals are highlighted.}
 \label{fig:dataset_temporal}
 \end{figure}
@@ -96,8 +94,8 @@ Because the histogram bins are strongly collinear, principal component analysis 
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=0.90\textwidth]{pca_scree_variance.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=0.90\textwidth]{pca_scree_variance.pdf}
+\Description{Bar chart and cumulative curve of variance explained by the first 25 principal components of the 97 optical descriptors, reaching 94.7 percent in total.}
 \caption{Variance explained by the first 25 principal components of the 97 optical descriptors. Together they capture 94.7\% of the variance.}
 \label{fig:pca_scree}
 \end{figure}
@@ -106,8 +104,8 @@ Figure~\ref{fig:pca_loadings} shows the largest loadings of the first component.
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=0.90\textwidth]{pca_feature_loadings.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=0.90\textwidth]{pca_feature_loadings.pdf}
+\Description{Horizontal bar chart of the largest feature loadings on the first principal component, with dark histogram bins positive and brightness descriptors negative.}
 \caption{Largest loadings on the first principal component (PC1). Positive loadings fall on the darkest histogram bins, negative loadings on brightness-related descriptors.}
 \label{fig:pca_loadings}
 \end{figure}
@@ -135,7 +133,7 @@ Figure~\ref{fig:swint_arch} gives an overview. The visual branch is a Swin-T enc
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{swint_arch.pdf}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\Description{Block diagram of the model: a Swin-T encoder, a FiLM generator fed by the 55-dimensional metadata vector, dense projection blocks, and a head that outputs two circular time candidates with mixing weights.}
 \caption{Architecture of the proposed model: Swin-T encoder, FiLM generator driven by the 55-dimensional metadata vector, dense projection blocks, and the bimodal circular mixture head.}
 \label{fig:swint_arch}
 \end{figure}
@@ -220,8 +218,8 @@ Figure~\ref{fig:convergence} shows the training curves. In every fold the valida
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{training_convergence.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=\textwidth]{training_convergence.pdf}
+\Description{Two line plots over training epochs for the five folds: cyclic mean absolute error on the left and mixture loss on the right, each with training and validation curves.}
 \caption{Training and validation curves for the five folds: cyclic MAE (left) and mixture loss (right).}
 \label{fig:convergence}
 \end{figure}
@@ -229,7 +227,7 @@ Figure~\ref{fig:convergence} shows the training curves. In every fold the valida
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.85\textwidth]{fold_mae_barchart.pdf}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\Description{Bar chart of the validation mean absolute error of each of the five folds with a horizontal line at the mean of 32.64 minutes.}
 \caption{Validation MAE of the five disjoint folds and their mean ($32.64$ min).}
 \label{fig:fold_bar}
 \end{figure}
@@ -264,12 +262,12 @@ This result demonstrates that for virtually all ambiguous scenes, the dual-candi
 
 \subsection{Error Analysis}
 
-Figure~\ref{fig:scatter} plots predicted against true capture times for the pooled validation predictions across the complete dataset. In panel (a), the primary predictions follow the diagonal closely for most of the data, with a median error of 6.79 minutes and a 75th percentile of 18.67 minutes. Sixty-nine predictions (2.78\%) are off by more than five hours. Their true capture times range from 00:23 to 20:27, and they are morning and evening photographs placed on the wrong side of the day. These flips alone account for a large part of the mean: the mean error of the remaining 97.2\% of the predictions is 19.72 minutes, compared with 32.64 minutes overall.
+Figure~\ref{fig:scatter} plots predicted against true capture times for the pooled validation predictions across the complete dataset. In panel (a), the primary predictions follow the diagonal closely for most of the data, with a median error of 6.79 minutes and a 75th percentile of 18.67 minutes. Sixty-nine predictions (2.78\%) are off by more than five hours. Their true capture times range from 00:22 to 20:27, and they are morning and evening photographs placed on the wrong side of the day. These flips alone account for a large part of the mean: the mean error of the remaining 97.2\% of the predictions is 19.72 minutes, compared with 32.64 minutes overall.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{predictions_scatter.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=\textwidth]{predictions_scatter.pdf}
+\Description{Two scatter plots of predicted versus true capture time: (a) the higher-weight candidate and (b) the candidate closest to the truth; points lie near the diagonal with a few morning and afternoon flips.}
 \caption{Predicted versus true capture time for the pooled validation predictions across the complete dataset ($N = 2{,}480$ distinct photographs across five disjoint folds): (a) the candidate with the larger mixing weight, and (b) the candidate closer to the true time (best of two).}
 \label{fig:scatter}
 \end{figure}
@@ -282,8 +280,8 @@ Figure~\ref{fig:polar} shows the error as a function of the time of day. The fli
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=0.68\textwidth]{cyclic_polar_error.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=0.68\textwidth]{cyclic_polar_error.pdf}
+\Description{Polar plot over the 24-hour circle where the angle is the true capture time and the radius is the cyclic error in minutes of the primary prediction.}
 \caption{Cyclic error of the primary prediction on the 24-hour circle. The angle is the true capture time and the radius is the error in minutes.}
 \label{fig:polar}
 \end{figure}
@@ -292,8 +290,8 @@ Figure~\ref{fig:distribution} gives the error distribution. In panel (a), 89.4\%
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{error_distribution.png}
-% TODO (Authors): Add \Description{...} alternative text for Springer/WCAG accessibility.
+\includegraphics[width=\textwidth]{error_distribution.pdf}
+\Description{Two panels: (a) histogram of errors up to 60 minutes with median and percentile markers, and (b) cumulative distribution of error for the primary prediction and the best-of-two selection.}
 \caption{Error distribution: (a) density of errors up to 60 minutes (89.4\% of the predictions) with the median (6.8 min) and percentiles, and (b) empirical cumulative distribution of the primary prediction and of the best-of-two selection.}
 \label{fig:distribution}
 \end{figure}
@@ -319,17 +317,12 @@ We estimated the time of capture from a single outdoor photograph and its EXIF c
 % ========================================================================
 %  CREDITS (Mandatory for Springer LNCS v2.23+ Camera-Ready)
 % ========================================================================
-% TODO (Authors): Before final submission / camera-ready, uncomment and fill
-% in your authentic Acknowledgments (optional) and Disclosure of Interests
-% (mandatory for Springer proceedings).
-%
-% \begin{credits}
-% \subsubsection{\ackname}
-% % Optional: acknowledgments, grants, or funding information.
-%
-% \subsubsection{\discintname}
-% % Mandatory: declare any competing interests or state that there are none.
-% \end{credits}
+\begin{credits}
+\subsubsection{\ackname} The authors received no funding for this work.
+Generative AI tools were used throughout the preparation of this work (including code, experiments, analysis and writing); all outputs were reviewed and verified for accuracy by the authors, who take full responsibility for the content.
+
+\subsubsection{\discintname} The authors have no competing interests to declare that are relevant to the content of this article.
+\end{credits}
 
 % ========================================================================
 %  REFERENCES
